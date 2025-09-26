@@ -1,3 +1,10 @@
+enum RiskLevel {
+  low,    // 낮음: 안전한 위치 (+5 추가 포인트)
+  medium, // 보통: 일반적인 위치 (+10 추가 포인트)
+  high,   // 높음: 위험한 위치 (+20 추가 포인트)
+  extreme // 매우 높음: 매우 위험한 위치 (+30 추가 포인트)
+}
+
 class DrainRecord {
   final int? id;
   final double latitude;
@@ -10,6 +17,7 @@ class DrainRecord {
   final int likes;
   final bool isLiked;
   final String? location;
+  final RiskLevel riskLevel;
 
   DrainRecord({
     this.id,
@@ -23,6 +31,7 @@ class DrainRecord {
     this.likes = 0,
     this.isLiked = false,
     this.location,
+    this.riskLevel = RiskLevel.medium,
   });
 
   Map<String, dynamic> toMap() {
@@ -38,6 +47,7 @@ class DrainRecord {
       'likes': likes,
       'isLiked': isLiked ? 1 : 0,
       'location': location,
+      'riskLevel': riskLevel.index,
     };
   }
 
@@ -54,6 +64,7 @@ class DrainRecord {
       likes: map['likes'] ?? 0,
       isLiked: (map['isLiked'] ?? 0) == 1,
       location: map['location'],
+      riskLevel: RiskLevel.values[map['riskLevel'] ?? 1],
     );
   }
 
@@ -69,6 +80,7 @@ class DrainRecord {
     int? likes,
     bool? isLiked,
     String? location,
+    RiskLevel? riskLevel,
   }) {
     return DrainRecord(
       id: id ?? this.id,
@@ -82,6 +94,7 @@ class DrainRecord {
       likes: likes ?? this.likes,
       isLiked: isLiked ?? this.isLiked,
       location: location ?? this.location,
+      riskLevel: riskLevel ?? this.riskLevel,
     );
   }
 }

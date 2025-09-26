@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:io';
+import 'dart:math' as math;
 import '../providers/app_state.dart';
-import '../services/location_service.dart';
 import '../models/drain_record.dart';
 
 class CameraScreen extends StatefulWidget {
@@ -17,18 +16,78 @@ class CameraScreen extends StatefulWidget {
   State<CameraScreen> createState() => _CameraScreenState();
 }
 
-class _CameraScreenState extends State<CameraScreen> {
+class _CameraScreenState extends State<CameraScreen> with TickerProviderStateMixin {
   CameraController? _controller;
   List<CameraDescription>? _cameras;
   bool _isInitialized = false;
   bool _isCapturing = false;
-  Position? _currentLocation;
   int _currentCameraIndex = 0;
+
+  // Character animation controllers
+  late AnimationController _characterAnimController;
+  late Animation<double> _characterBounceAnimation;
+  late AnimationController _characterSwayController;
+  late Animation<double> _characterSwayAnimation;
+  int _currentCharacterIndex = 0;
+  List<String> _availableCharacters = [];
+  double _characterScale = 1.0;
+  Offset _characterPosition = const Offset(0.5, 0.7); // Normalized position
 
   @override
   void initState() {
     super.initState();
     _checkPermissionsAndInitialize();
+    _initializeCharacterAnimations();
+    _loadAvailableCharacters();
+  }
+
+  void _initializeCharacterAnimations() {
+    // Bounce animation
+    _characterAnimController = AnimationController(
+      duration: const Duration(seconds: 2),
+      vsync: this,
+    );
+
+    _characterBounceAnimation = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(
+      CurvedAnimation(
+        parent: _characterAnimController,
+        curve: Curves.elasticInOut,
+      ),
+    );
+
+    // Sway animation
+    _characterSwayController = AnimationController(
+      duration: const Duration(seconds: 3),
+      vsync: this,
+    );
+
+    _characterSwayAnimation = Tween<double>(
+      begin: -0.05,
+      end: 0.05,
+    ).animate(
+      CurvedAnimation(
+        parent: _characterSwayController,
+        curve: Curves.easeInOut,
+      ),
+    );
+
+    // Start animations
+    _characterAnimController.repeat(reverse: true);
+    _characterSwayController.repeat(reverse: true);
+  }
+
+  Future<void> _loadAvailableCharacters() async {
+    // Load actual character images from assets/images/
+    setState(() {
+      _availableCharacters = [
+        'KakaoTalk_Photo_2025-09-26-08-21-17 001.png',
+        'KakaoTalk_Photo_2025-09-26-08-21-19 002.png',
+        'KakaoTalk_Photo_2025-09-26-08-21-19 003.png',
+      ];
+    });
   }
 
   Future<void> _checkPermissionsAndInitialize() async {
@@ -48,9 +107,6 @@ class _CameraScreenState extends State<CameraScreen> {
         Navigator.of(context).pop();
       }
     }
-
-    // Get location in parallel
-    _getCurrentLocation();
   }
 
   Future<void> _initializeCamera() async {
@@ -101,13 +157,12 @@ class _CameraScreenState extends State<CameraScreen> {
     }
   }
 
-  Future<void> _getCurrentLocation() async {
-    _currentLocation = await LocationService().getCurrentLocation();
-  }
 
   @override
   void dispose() {
     _controller?.dispose();
+    _characterAnimController.dispose();
+    _characterSwayController.dispose();
     super.dispose();
   }
 
@@ -116,29 +171,12 @@ class _CameraScreenState extends State<CameraScreen> {
       return;
     }
 
-    if (_currentLocation == null) {
-      _showSnackBar('위치 정보를 가져올 수 없습니다.');
-      return;
-    }
 
     setState(() {
       _isCapturing = true;
     });
 
     try {
-      // Check if location allows new record
-      bool canAdd = await context.read<AppState>().canAddRecordAtLocation(
-        _currentLocation!.latitude,
-        _currentLocation!.longitude,
-      );
-
-      if (!canAdd) {
-        _showSnackBar('이 위치는 최근 2일 내에 이미 촬영되었습니다.');
-        setState(() {
-          _isCapturing = false;
-        });
-        return;
-      }
 
       final image = await _controller!.takePicture();
 
@@ -154,16 +192,26 @@ class _CameraScreenState extends State<CameraScreen> {
         // Show cleaning confirmation dialog
         bool isCleaned = await _showCleaningDialog() ?? false;
 
-        int rewardPoints = context.read<AppState>().calculateRewardPoints(isCleaned);
+        // Show risk level dialog
+        RiskLevel? riskLevel = await _showRiskLevelDialog();
+        if (riskLevel == null) {
+          setState(() {
+            _isCapturing = false;
+          });
+          return;
+        }
 
-        // Create drain record
+        int rewardPoints = context.read<AppState>().calculateRewardPointsWithRisk(isCleaned, riskLevel);
+
+        // Create drain record without location
         DrainRecord record = DrainRecord(
-          latitude: _currentLocation!.latitude,
-          longitude: _currentLocation!.longitude,
+          latitude: 0.0,
+          longitude: 0.0,
           imagePath: imagePath,
           timestamp: DateTime.now(),
           isCleaned: isCleaned,
           rewardPoints: rewardPoints,
+          riskLevel: riskLevel,
         );
 
         bool success = await context.read<AppState>().addDrainRecord(record);
@@ -224,15 +272,76 @@ class _CameraScreenState extends State<CameraScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('아니오 (+10포인트)'),
+              child: const Text('아니오'),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('네 (+30포인트)'),
+              child: const Text('네'),
             ),
           ],
         );
       },
+    );
+  }
+
+  Future<RiskLevel?> _showRiskLevelDialog() async {
+    return showDialog<RiskLevel>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text('⚠️ 위험도 선택'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('하수구의 위험도를 선택해주세요.'),
+              const SizedBox(height: 16),
+              _buildRiskOption(RiskLevel.low, '🟢 낮음', '안전한 위치 (+5포인트)', Colors.green),
+              const SizedBox(height: 8),
+              _buildRiskOption(RiskLevel.medium, '🟡 보통', '일반적인 위치 (+10포인트)', Colors.orange),
+              const SizedBox(height: 8),
+              _buildRiskOption(RiskLevel.high, '🔴 높음', '위험한 위치 (+20포인트)', Colors.red),
+              const SizedBox(height: 8),
+              _buildRiskOption(RiskLevel.extreme, '⚠️ 매우 높음', '매우 위험한 위치 (+30포인트)', Colors.purple),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildRiskOption(RiskLevel level, String label, String description, Color color) {
+    return InkWell(
+      onTap: () => Navigator.of(context).pop(level),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          border: Border.all(color: color.withOpacity(0.5)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                description,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey[600],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -287,7 +396,13 @@ class _CameraScreenState extends State<CameraScreen> {
       body: _isInitialized && _controller != null && _controller!.value.isInitialized
           ? Stack(
               children: [
+                // Camera preview
                 CameraPreview(_controller!),
+
+                // Character overlay - 캐릭터 오버레이
+                _buildCharacterOverlay(),
+
+                // Camera controls on top
                 Positioned(
                   bottom: 50,
                   left: 0,
@@ -302,6 +417,7 @@ class _CameraScreenState extends State<CameraScreen> {
                     ),
                   ),
                 ),
+
                 // Camera switch button (if multiple cameras available)
                 if (_cameras != null && _cameras!.length > 1)
                   Positioned(
@@ -313,23 +429,46 @@ class _CameraScreenState extends State<CameraScreen> {
                       child: const Icon(Icons.cameraswitch, color: Colors.white),
                     ),
                   ),
-                if (_currentLocation == null)
-                  const Positioned(
-                    top: 50,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: Card(
-                        child: Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Text(
-                            '위치 정보를 가져오는 중...',
-                            style: TextStyle(color: Colors.orange),
+
+                // Character control hints
+                Positioned(
+                  top: 16,
+                  left: 16,
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Text(
+                          '🎭 캐릭터 조작',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
                           ),
                         ),
-                      ),
+                        SizedBox(height: 4),
+                        Text(
+                          '• 드래그: 이동',
+                          style: TextStyle(color: Colors.white, fontSize: 10),
+                        ),
+                        Text(
+                          '• 탭: 캐릭터 변경',
+                          style: TextStyle(color: Colors.white, fontSize: 10),
+                        ),
+                        Text(
+                          '• 더블탭: 포즈 변경',
+                          style: TextStyle(color: Colors.white, fontSize: 10),
+                        ),
+                      ],
                     ),
                   ),
+                ),
               ],
             )
           : const Center(
@@ -342,6 +481,165 @@ class _CameraScreenState extends State<CameraScreen> {
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _buildCharacterOverlay() {
+    // Use actual character images if available
+    if (_availableCharacters.isNotEmpty) {
+      return _buildImageCharacter();
+    }
+    // Fallback to emoji if no images
+    return _buildEmojiCharacter();
+  }
+
+  Widget _buildImageCharacter() {
+    return Positioned(
+      left: MediaQuery.of(context).size.width * _characterPosition.dx - 75,
+      top: MediaQuery.of(context).size.height * _characterPosition.dy - 75,
+      child: GestureDetector(
+        onPanUpdate: (details) {
+          setState(() {
+            _characterPosition = Offset(
+              (_characterPosition.dx + details.delta.dx / MediaQuery.of(context).size.width)
+                  .clamp(0.1, 0.9),
+              (_characterPosition.dy + details.delta.dy / MediaQuery.of(context).size.height)
+                  .clamp(0.3, 0.8),
+            );
+          });
+        },
+        onTap: _switchCharacter,
+        onDoubleTap: _randomPose,
+        child: AnimatedBuilder(
+          animation: Listenable.merge([_characterBounceAnimation, _characterSwayAnimation]),
+          builder: (context, child) {
+            return Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..translate(0.0, _characterBounceAnimation.value * 20 - 10)
+                ..rotateZ(_characterSwayAnimation.value)
+                ..scale(_characterScale),
+              child: Container(
+                width: 150,
+                height: 150,
+                child: Image.asset(
+                  'assets/images/${_availableCharacters[_currentCharacterIndex % _availableCharacters.length]}',
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) {
+                    print('Error loading image: $error');
+                    // Fallback to emoji if image fails
+                    return Center(
+                      child: Text(
+                        '🐸',
+                        style: const TextStyle(fontSize: 80),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmojiCharacter() {
+    final emojis = ['🐸', '🦆', '🐢', '🐙', '🦀', '🐠', '🐳', '🦈', '🐊', '🦩'];
+    final currentEmoji = emojis[_currentCharacterIndex % emojis.length];
+
+    return Positioned(
+      left: MediaQuery.of(context).size.width * _characterPosition.dx - 50,
+      top: MediaQuery.of(context).size.height * _characterPosition.dy - 50,
+      child: GestureDetector(
+        onPanUpdate: (details) {
+          setState(() {
+            _characterPosition = Offset(
+              (_characterPosition.dx + details.delta.dx / MediaQuery.of(context).size.width)
+                  .clamp(0.1, 0.9),
+              (_characterPosition.dy + details.delta.dy / MediaQuery.of(context).size.height)
+                  .clamp(0.3, 0.8),
+            );
+          });
+        },
+        onTap: _switchCharacter,
+        onDoubleTap: _randomPose,
+        child: AnimatedBuilder(
+          animation: Listenable.merge([_characterBounceAnimation, _characterSwayAnimation]),
+          builder: (context, child) {
+            return Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.identity()
+                ..translate(0.0, _characterBounceAnimation.value * 15 - 7.5)
+                ..rotateZ(_characterSwayAnimation.value)
+                ..scale(_characterScale),
+              child: Container(
+                width: 100,
+                height: 100,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.2),
+                      blurRadius: 10,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: Center(
+                  child: Text(
+                    currentEmoji,
+                    style: const TextStyle(fontSize: 60),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+
+  void _switchCharacter() {
+    setState(() {
+      if (_availableCharacters.isEmpty) {
+        // Switch between emoji characters
+        _currentCharacterIndex = (_currentCharacterIndex + 1) % 10;
+      } else {
+        _currentCharacterIndex = (_currentCharacterIndex + 1) % _availableCharacters.length;
+      }
+      _randomPose();
+    });
+  }
+
+  void _randomPose() {
+    final random = math.Random();
+
+    setState(() {
+      // Random scale for different poses
+      _characterScale = 0.8 + random.nextDouble() * 0.6; // 0.8 to 1.4
+
+      // Random bounce speed
+      _characterAnimController.duration = Duration(
+        milliseconds: 1500 + random.nextInt(2000),
+      );
+      _characterAnimController.forward(from: 0);
+
+      // Random sway
+      _characterSwayController.duration = Duration(
+        milliseconds: 2000 + random.nextInt(2000),
+      );
+      _characterSwayController.forward(from: 0);
+    });
+
+    // Show pose change feedback
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('귀여운 포즈! 🎉'),
+        duration: const Duration(seconds: 1),
+        backgroundColor: Colors.purple.withOpacity(0.8),
+      ),
     );
   }
 }

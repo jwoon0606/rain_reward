@@ -107,9 +107,13 @@ class HistoryScreen extends StatelessWidget {
                         _formatDateTime(record.timestamp),
                         style: const TextStyle(fontSize: 12),
                       ),
+                      const SizedBox(height: 2),
                       Text(
-                        '위도: ${record.latitude.toStringAsFixed(6)}\n경도: ${record.longitude.toStringAsFixed(6)}',
-                        style: const TextStyle(fontSize: 10, color: Colors.grey),
+                        '위험도: ${_getRiskLevelText(record.riskLevel)}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ],
                   ),
@@ -193,6 +197,7 @@ class HistoryScreen extends StatelessWidget {
                     _buildDetailRow('위도', record.latitude.toStringAsFixed(6)),
                     _buildDetailRow('경도', record.longitude.toStringAsFixed(6)),
                     _buildDetailRow('청소 여부', record.isCleaned ? '완료' : '미완료'),
+                    _buildDetailRow('위험도', _getRiskLevelText(record.riskLevel)),
                     _buildDetailRow('획득 포인트', '${record.rewardPoints}점'),
                     const SizedBox(height: 16),
                   ],
@@ -228,5 +233,68 @@ class HistoryScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Widget _getRiskLevelBadge(RiskLevel riskLevel) {
+    Color color;
+    String emoji;
+
+    switch (riskLevel) {
+      case RiskLevel.low:
+        color = Colors.green;
+        emoji = '🟢';
+        break;
+      case RiskLevel.medium:
+        color = Colors.orange;
+        emoji = '🟡';
+        break;
+      case RiskLevel.high:
+        color = Colors.red;
+        emoji = '🔴';
+        break;
+      case RiskLevel.extreme:
+        color = Colors.purple;
+        emoji = '⚠️';
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.2),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color, width: 1),
+      ),
+      child: Text(
+        emoji,
+        style: const TextStyle(fontSize: 10),
+      ),
+    );
+  }
+
+  String _getRiskLevelDescription(RiskLevel riskLevel) {
+    switch (riskLevel) {
+      case RiskLevel.low:
+        return '안전한 위치';
+      case RiskLevel.medium:
+        return '일반적인 위치';
+      case RiskLevel.high:
+        return '위험한 위치';
+      case RiskLevel.extreme:
+        return '매우 위험한 위치';
+    }
+  }
+
+  String _getRiskLevelText(RiskLevel riskLevel) {
+    switch (riskLevel) {
+      case RiskLevel.low:
+        return '낮음';
+      case RiskLevel.medium:
+        return '보통';
+      case RiskLevel.high:
+        return '높음';
+      case RiskLevel.extreme:
+        return '매우 높음';
+    }
   }
 }

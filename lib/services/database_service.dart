@@ -21,7 +21,7 @@ class DatabaseService {
     String path = join(await getDatabasesPath(), 'drain_records.db');
     return await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -40,7 +40,8 @@ class DatabaseService {
         userName TEXT DEFAULT '익명',
         likes INTEGER DEFAULT 0,
         isLiked INTEGER DEFAULT 0,
-        location TEXT
+        location TEXT,
+        riskLevel INTEGER DEFAULT 1
       )
     ''');
 
@@ -81,6 +82,32 @@ class DatabaseService {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 4) {
+      // Add riskLevel column if upgrading from version 3
+      try {
+        await db.execute('ALTER TABLE drain_records ADD COLUMN riskLevel INTEGER DEFAULT 1');
+      } catch (e) {
+        // If error, recreate table with new schema
+        await db.execute('DROP TABLE IF EXISTS drain_records');
+        await db.execute('''
+          CREATE TABLE drain_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            latitude REAL NOT NULL,
+            longitude REAL NOT NULL,
+            imagePath TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            isCleaned INTEGER NOT NULL,
+            rewardPoints INTEGER NOT NULL,
+            userName TEXT DEFAULT '익명',
+            likes INTEGER DEFAULT 0,
+            isLiked INTEGER DEFAULT 0,
+            location TEXT,
+            riskLevel INTEGER DEFAULT 1
+          )
+        ''');
+      }
+    }
+
     if (oldVersion < 3) {
       // 테이블 재생성 (SQLite는 ALTER TABLE이 제한적이므로)
       await db.execute('DROP TABLE IF EXISTS drain_records');
@@ -96,7 +123,8 @@ class DatabaseService {
           userName TEXT DEFAULT '익명',
           likes INTEGER DEFAULT 0,
           isLiked INTEGER DEFAULT 0,
-          location TEXT
+          location TEXT,
+          riskLevel INTEGER DEFAULT 1
         )
       ''');
     }
